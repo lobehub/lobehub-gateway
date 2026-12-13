@@ -26,7 +26,7 @@
 - `POST /api/device/rpc`
 - `POST /api/device/agent/run`
 
-所有 `/api/device/*` 接口都需要 `Authorization: Bearer <SERVICE_TOKEN>`，JSON 请求体必须包含 `userId`。设备 WebSocket 同样需要 `userId`，JWT 认证必须与该用户一致。不支持 Workspace 设备池及工作区 JWT 路由，额外的 `workspaceId` 字段不会改变设备路由。
+所有 `/api/device/*` 接口都需要 `Authorization: Bearer <SERVICE_TOKEN>`，JSON 请求体必须包含 `userId`。设备 WebSocket 同样需要 `userId`，JWT 与 API Key 认证都必须与该用户一致。API Key（`tokenType: "apiKey"`）始终由 `LOBE_API_BASE_URL` 校验，auth 消息中的 `serverUrl` 会被忽略。不支持 Workspace 设备池及工作区 JWT 路由，额外的 `workspaceId` 字段不会改变设备路由。
 
 工具调用在重连重发时保留同一 request ID，并绑定首次选定的设备与连接。首次发送后最多重发三次。等待时间为执行超时（默认 30 秒，最少 5 秒）加 45 秒恢复窗口。始终未成功投递时返回 `503 DEVICE_OFFLINE`；成功投递但未收到结果时返回 `504 TIMEOUT`。
 
@@ -49,6 +49,7 @@
 | `PORT` | `8787` | HTTP 监听端口。 |
 | `SERVICE_TOKEN` | 必填 | `/api/device/*` 与 WebSocket service-token 认证共用的服务令牌。未设置时进程会拒绝启动。 |
 | `JWKS_PUBLIC_KEY` | 空 | 包含 RS256 公钥的 JWKS JSON，用于 WebSocket JWT 认证。 |
+| `LOBE_API_BASE_URL` | `https://app.lobehub.com` | 校验 WebSocket API Key 认证的 LobeHub 服务地址。自托管部署需指向你自己的 LobeHub 实例。 |
 | `READ_TIMEOUT` | `30s` | Go HTTP 服务器读取超时时间。 |
 | `WRITE_TIMEOUT` | `1m` | Go HTTP 服务器写入超时时间。 |
 | `SHUTDOWN_TIMEOUT` | `10s` | 优雅关闭超时时间。 |

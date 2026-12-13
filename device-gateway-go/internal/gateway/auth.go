@@ -34,10 +34,10 @@ func (a *authResolver) resolve(ctx context.Context, storedUserID string, msg aut
 	}
 
 	if msg.TokenType == "apiKey" {
-		if msg.ServerURL == "" {
-			return "", errors.New("Missing serverUrl")
-		}
-		return verifyAPIKey(ctx, msg.ServerURL, msg.Token)
+		// API keys are always checked against the configured LobeHub server.
+		// The client's serverUrl is not used: the user id returned by that
+		// server becomes the connection's principal.
+		return verifyAPIKey(ctx, a.cfg.LobeAPIBaseURL, msg.Token)
 	}
 
 	if msg.Token == a.cfg.ServiceToken {
@@ -51,6 +51,9 @@ func (a *authResolver) resolve(ctx context.Context, storedUserID string, msg aut
 }
 
 func verifyAPIKey(ctx context.Context, serverURL string, token string) (string, error) {
+	if serverURL == "" {
+		return "", errors.New("LOBE_API_BASE_URL is required for apiKey auth")
+	}
 	parsed, err := url.Parse(serverURL)
 	if err != nil {
 		return "", err

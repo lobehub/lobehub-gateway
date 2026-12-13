@@ -82,7 +82,7 @@ lobehub-gateway-go/
 | --- | --- | --- | --- |
 | `SERVICE_TOKEN` | — | 是 | 服务认证令牌（必填） |
 | `JWKS_PUBLIC_KEY` | — | 是 | JWT 验证用的 JWKS 公钥 |
-| `LOBE_API_BASE_URL` | `https://app.lobehub.com` | 仅 Agent | LobeHub API 基础地址 |
+| `LOBE_API_BASE_URL` | `https://app.lobehub.com` | 是 | LobeHub API 基础地址，同时用于校验 WebSocket API Key 认证 |
 | `AGENT_PORT` | `8787` | 仅 Agent | Agent 网关监听端口 |
 | `DEVICE_PORT` | `8788` | 仅 Device | Device 网关监听端口 |
 | `READ_TIMEOUT` | `30s` | 是 | HTTP 读取超时 |

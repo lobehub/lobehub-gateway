@@ -39,7 +39,7 @@ The original Cloudflare Worker Agent Gateway remains the reference implementatio
 
 All `/api/operations/*` endpoints require `Authorization: Bearer <SERVICE_TOKEN>`. The `/ws` endpoint authenticates via the first WebSocket message, which carries either a JWT signed by the LobeHub Server (verified against `JWKS_PUBLIC_KEY`) or the shared service token.
 
-Protocol v2 authenticates during the `/v2/ws` upgrade. `token` is required; `tokenType` defaults to `jwt` and may be `apiKey` when `serverUrl` is also supplied. Authentication failures complete the WebSocket upgrade and immediately close it with code `4401` and reason `auth_expired` or `auth_failed`, allowing browser clients to distinguish refreshable credentials. A successful connection receives:
+Protocol v2 authenticates during the `/v2/ws` upgrade. `token` is required; `tokenType` defaults to `jwt` and may be `apiKey`. API keys, on `/v2/ws` and in v1 `auth` messages alike, are verified against `LOBE_API_BASE_URL`; a client-supplied `serverUrl` is ignored. Authentication failures complete the WebSocket upgrade and immediately close it with code `4401` and reason `auth_expired` or `auth_failed`, allowing browser clients to distinguish refreshable credentials. A successful connection receives:
 
 ```json
 { "type": "ready", "userId": "user-id", "connectionId": "...", "protocol": 2 }
@@ -62,7 +62,7 @@ The inactivity watchdog starts at operation initialization. Every backend activi
 | `PORT` | `8787` | HTTP listen port. |
 | `SERVICE_TOKEN` | required | Shared service token for `/api/operations/*` and WebSocket service-token auth. The process refuses to start without it. |
 | `JWKS_PUBLIC_KEY` | empty | JWKS JSON containing an RS256 public key for JWT WebSocket auth. |
-| `LOBE_API_BASE_URL` | `https://app.lobehub.com` | LobeHub API base URL used for backend callbacks such as abandoned-operation reconciliation and tool-result forwarding. Point this at your own LobeHub instance for self-hosted deployments. |
+| `LOBE_API_BASE_URL` | `https://app.lobehub.com` | LobeHub API base URL used for API key WebSocket auth and backend callbacks such as abandoned-operation reconciliation and tool-result forwarding. Point this at your own LobeHub instance for self-hosted deployments. |
 | `READ_TIMEOUT` | `30s` | Go HTTP server read timeout. |
 | `WRITE_TIMEOUT` | `1m` | Go HTTP server write timeout. |
 | `SHUTDOWN_TIMEOUT` | `10s` | Graceful shutdown timeout. |

@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -117,6 +118,68 @@ func TestV2UpgradeAuthenticationCloseReasons(t *testing.T) {
 				t.Fatalf("unexpected auth close: code=%d reason=%q", code, reason)
 			}
 		})
+	}
+}
+
+// newAPIKeyIdentityServers returns the configured LobeHub server, which
+// accepts only "good-key" for "key-owner", and another server that answers
+// every request with "someone-else".
+func newAPIKeyIdentityServers(t *testing.T) (configured *httptest.Server, other *httptest.Server, otherHits *int32) {
+	t.Helper()
+	configured = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/users/me" || r.Header.Get("Authorization") != "Bearer good-key" {
+			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "Invalid API key", "success": false})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"id": "key-owner"}})
+	}))
+	var hits int32
+	other = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		atomic.AddInt32(&hits, 1)
+		writeJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"id": "someone-else"}})
+	}))
+	t.Cleanup(configured.Close)
+	t.Cleanup(other.Close)
+	return configured, other, &hits
+}
+
+func TestV2APIKeyIsVerifiedByConfiguredServer(t *testing.T) {
+	configured, other, otherHits := newAPIKeyIdentityServers(t)
+	srv := NewServer(Config{LobeAPIBaseURL: configured.URL, ServiceToken: "service-token"})
+	ts := httptest.NewServer(srv.Routes())
+	defer ts.Close()
+
+	ok := dialWebSocket(t, ts.URL, "/v2/ws?tokenType=apiKey&token=good-key&serverUrl="+url.QueryEscape(other.URL))
+	defer ok.close()
+	if message := ok.readJSON(t); message["type"] != "ready" || message["userId"] != "key-owner" {
+		t.Fatalf("unexpected apiKey ready message: %+v", message)
+	}
+
+	rejected := dialWebSocket(t, ts.URL, "/v2/ws?tokenType=apiKey&token=bad-key&serverUrl="+url.QueryEscape(other.URL))
+	defer rejected.close()
+	if code, reason := readCloseFrame(t, rejected); code != wsCloseAuth || reason != "auth_failed" {
+		t.Fatalf("unexpected apiKey close: code=%d reason=%q", code, reason)
+	}
+	if hits := atomic.LoadInt32(otherHits); hits != 0 {
+		t.Fatalf("client serverUrl must not be contacted, got %d requests", hits)
+	}
+}
+
+func TestV1APIKeyIsVerifiedByConfiguredServer(t *testing.T) {
+	configured, other, otherHits := newAPIKeyIdentityServers(t)
+	srv := NewServer(Config{LobeAPIBaseURL: configured.URL, ServiceToken: "service-token"})
+	ts := httptest.NewServer(srv.Routes())
+	defer ts.Close()
+	postJSON(t, ts.URL+"/api/operations/init", map[string]any{"operationId": "api-key-owner", "userId": "someone-else"}, 200)
+
+	ws := dialWebSocket(t, ts.URL, "/ws?operationId=api-key-owner")
+	defer ws.close()
+	ws.writeJSON(t, map[string]any{"serverUrl": other.URL, "token": "bad-key", "tokenType": "apiKey", "type": "auth"})
+	if message := ws.readJSON(t); message["type"] != "auth_failed" {
+		t.Fatalf("unexpected apiKey auth response: %+v", message)
+	}
+	if hits := atomic.LoadInt32(otherHits); hits != 0 {
+		t.Fatalf("client serverUrl must not be contacted, got %d requests", hits)
 	}
 }
 
@@ -545,14 +608,13 @@ func TestV1OwnerIsRecheckedWhenInitRacesAuthentication(t *testing.T) {
 	}))
 	defer identity.Close()
 
-	srv := NewServer(Config{ServiceToken: "service-token"})
+	srv := NewServer(Config{LobeAPIBaseURL: identity.URL, ServiceToken: "service-token"})
 	ts := httptest.NewServer(srv.Routes())
 	defer ts.Close()
 	ws := dialWebSocket(t, ts.URL, "/ws?operationId=auth-init-race")
 	defer ws.close()
 
 	ws.writeJSON(t, map[string]any{
-		"serverUrl": identity.URL,
 		"token":     "api-key",
 		"tokenType": "apiKey",
 		"type":      "auth",

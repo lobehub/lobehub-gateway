@@ -82,7 +82,7 @@ Each sub-project remains an independent Go module and can be built/tested on its
 | --- | --- | --- | --- |
 | `SERVICE_TOKEN` | — | Yes | Service auth token (required) |
 | `JWKS_PUBLIC_KEY` | — | Yes | JWKS public key for JWT verification |
-| `LOBE_API_BASE_URL` | `https://app.lobehub.com` | Agent only | LobeHub API base URL |
+| `LOBE_API_BASE_URL` | `https://app.lobehub.com` | Yes | LobeHub API base URL; also verifies API key WebSocket auth |
 | `AGENT_PORT` | `8787` | Agent only | Agent gateway listen port |
 | `DEVICE_PORT` | `8788` | Device only | Device gateway listen port |
 | `READ_TIMEOUT` | `30s` | Yes | HTTP read timeout |
