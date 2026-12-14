@@ -6,8 +6,11 @@ import (
 	"time"
 )
 
+const defaultLobeAPIBaseURL = "https://app.lobehub.com"
+
 type Config struct {
 	JWKSPublicKey   string
+	LobeAPIBaseURL  string
 	Port            string
 	ReadTimeout     time.Duration
 	ServiceToken    string
@@ -25,6 +28,7 @@ func (c Config) Validate() error {
 func ConfigFromEnv() Config {
 	return Config{
 		JWKSPublicKey:   os.Getenv("JWKS_PUBLIC_KEY"),
+		LobeAPIBaseURL:  envOrDefault("LOBE_API_BASE_URL", defaultLobeAPIBaseURL),
 		Port:            envOrDefault("PORT", "8787"),
 		ReadTimeout:     durationEnvOrDefault("READ_TIMEOUT", 30*time.Second),
 		ServiceToken:    os.Getenv("SERVICE_TOKEN"),

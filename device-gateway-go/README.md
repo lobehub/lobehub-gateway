@@ -26,7 +26,7 @@ The original Cloudflare Worker Device Gateway remains the reference implementati
 - `POST /api/device/rpc`
 - `POST /api/device/agent/run`
 
-All `/api/device/*` endpoints require `Authorization: Bearer <SERVICE_TOKEN>` and a JSON body containing `userId`. Device WebSockets also require `userId`; JWT authentication must match that user. Workspace device pools and workspace JWT routing are not supported. Additional `workspaceId` fields do not change device routing.
+All `/api/device/*` endpoints require `Authorization: Bearer <SERVICE_TOKEN>` and a JSON body containing `userId`. Device WebSockets also require `userId`; JWT and API key authentication must match that user. API keys (`tokenType: "apiKey"`) are verified against `LOBE_API_BASE_URL`; a `serverUrl` in the auth message is ignored. Workspace device pools and workspace JWT routing are not supported. Additional `workspaceId` fields do not change device routing.
 
 Tool calls keep one request ID across reconnects, bind to the initially selected device and connection, and allow at most three retransmissions after the first attempt. A call waits for its execution timeout (default 30 seconds, minimum 5 seconds) plus a 45-second recovery window. If no delivery succeeds it returns `503 DEVICE_OFFLINE`; a delivered call without a result returns `504 TIMEOUT`.
 
@@ -49,6 +49,7 @@ History is held only in memory, with fixed limits of 3,000 samples per device, 3
 | `PORT` | `8787` | HTTP listen port. |
 | `SERVICE_TOKEN` | required | Shared service token for `/api/device/*` and WebSocket service-token auth. The process refuses to start without it. |
 | `JWKS_PUBLIC_KEY` | empty | JWKS JSON containing an RS256 public key for JWT WebSocket auth. |
+| `LOBE_API_BASE_URL` | `https://app.lobehub.com` | LobeHub server that verifies API key WebSocket auth. Point this at your own LobeHub instance for self-hosted deployments. |
 | `READ_TIMEOUT` | `30s` | Go HTTP server read timeout. |
 | `WRITE_TIMEOUT` | `1m` | Go HTTP server write timeout. |
 | `SHUTDOWN_TIMEOUT` | `10s` | Graceful shutdown timeout. |

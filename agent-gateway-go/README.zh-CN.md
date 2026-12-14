@@ -39,7 +39,7 @@
 
 所有 `/api/operations/*` 接口都要求 `Authorization: Bearer <SERVICE_TOKEN>`。`/ws` 通过首条 WebSocket 消息认证，消息可携带 LobeHub Server 签发的 JWT（用 `JWKS_PUBLIC_KEY` 校验），或携带共享的 service token。
 
-v2 协议在 `/v2/ws` upgrade 时完成认证。`token` 必填；`tokenType` 默认为 `jwt`，也可设为 `apiKey`，此时还必须提供 `serverUrl`。认证失败时仍先完成 WebSocket upgrade，再立即以 `4401` 和 `auth_expired` 或 `auth_failed` 原因关闭，使浏览器客户端可以判断是否刷新凭据。连接成功后首先收到：
+v2 协议在 `/v2/ws` upgrade 时完成认证。`token` 必填；`tokenType` 默认为 `jwt`，也可设为 `apiKey`。无论是 `/v2/ws` 还是 v1 的 `auth` 消息，API Key 都由 `LOBE_API_BASE_URL` 校验，客户端提供的 `serverUrl` 会被忽略。认证失败时仍先完成 WebSocket upgrade，再立即以 `4401` 和 `auth_expired` 或 `auth_failed` 原因关闭，使浏览器客户端可以判断是否刷新凭据。连接成功后首先收到：
 
 ```json
 { "type": "ready", "userId": "user-id", "connectionId": "...", "protocol": 2 }
@@ -62,7 +62,7 @@ v2 协议在 `/v2/ws` upgrade 时完成认证。`token` 必填；`tokenType` 默
 | `PORT` | `8787` | HTTP 监听端口。 |
 | `SERVICE_TOKEN` | 必填 | `/api/operations/*` 与 WebSocket service-token 认证共用的服务令牌。未设置时进程会拒绝启动。 |
 | `JWKS_PUBLIC_KEY` | 空 | 包含 RS256 公钥的 JWKS JSON,用于 WebSocket JWT 认证。 |
-| `LOBE_API_BASE_URL` | `https://app.lobehub.com` | 用于 abandoned operation reconciliation、tool-result forwarding 等后端回调的 LobeHub API 基础地址。自托管部署需指向你自己的 LobeHub 实例。 |
+| `LOBE_API_BASE_URL` | `https://app.lobehub.com` | 用于 WebSocket API Key 认证以及 abandoned operation reconciliation、tool-result forwarding 等后端回调的 LobeHub API 基础地址。自托管部署需指向你自己的 LobeHub 实例。 |
 | `READ_TIMEOUT` | `30s` | Go HTTP 服务器读取超时时间。 |
 | `WRITE_TIMEOUT` | `1m` | Go HTTP 服务器写入超时时间。 |
 | `SHUTDOWN_TIMEOUT` | `10s` | 优雅关闭超时时间。 |

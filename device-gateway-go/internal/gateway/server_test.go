@@ -18,6 +18,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -235,6 +236,57 @@ func TestWebSocketJWTClaimValidation(t *testing.T) {
 	}
 	if code, reason := notYetActive.readClose(t); code != wsClosePolicy || reason != `"nbf" claim timestamp check failed` {
 		t.Fatalf("unexpected nbf jwt close: %d %q", code, reason)
+	}
+}
+
+func TestWebSocketAPIKeyIsVerifiedByConfiguredServer(t *testing.T) {
+	configured := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/users/me" || r.Header.Get("Authorization") != "Bearer good-key" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":"Invalid API key","success":false}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":{"id":"key-owner"}}`))
+	}))
+	defer configured.Close()
+	var otherHits int32
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		atomic.AddInt32(&otherHits, 1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":{"id":"someone-else"}}`))
+	}))
+	defer other.Close()
+
+	srv := NewServer(Config{LobeAPIBaseURL: configured.URL, ServiceToken: "service-token"})
+	srv.authTimeout = time.Second
+	httpSrv := httptest.NewServer(srv.Routes())
+	defer httpSrv.Close()
+
+	owner := dialTestWS(t, httpSrv.URL, "/ws?userId=key-owner")
+	defer owner.close()
+	owner.sendJSON(t, map[string]any{"type": "auth", "token": "good-key", "tokenType": "apiKey", "serverUrl": other.URL})
+	assertWSJSON(t, owner, map[string]any{"type": "auth_success"})
+
+	// A valid key cannot join another user's devices.
+	mismatch := dialTestWS(t, httpSrv.URL, "/ws?userId=someone-else")
+	defer mismatch.close()
+	mismatch.sendJSON(t, map[string]any{"type": "auth", "token": "good-key", "tokenType": "apiKey", "serverUrl": other.URL})
+	if msg := mismatch.readJSON(t); msg["type"] != "auth_failed" {
+		t.Fatalf("expected userId mismatch auth_failed, got %#v", msg)
+	}
+
+	// A key the configured server rejects fails, whatever serverUrl says.
+	rejected := dialTestWS(t, httpSrv.URL, "/ws?userId=someone-else")
+	defer rejected.close()
+	rejected.sendJSON(t, map[string]any{"type": "auth", "token": "bad-key", "tokenType": "apiKey", "serverUrl": other.URL})
+	if msg := rejected.readJSON(t); msg["type"] != "auth_failed" || msg["reason"] != "Invalid API key" {
+		t.Fatalf("expected rejected apiKey auth_failed, got %#v", msg)
+	}
+
+	if hits := atomic.LoadInt32(&otherHits); hits != 0 {
+		t.Fatalf("client serverUrl must not be contacted, got %d requests", hits)
 	}
 }
 
