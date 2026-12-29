@@ -25,6 +25,9 @@ The original Cloudflare Worker Agent Gateway remains the reference implementatio
 - `GET /health` returns `OK`
 - `GET /ws?operationId={operationId}` upgrades a browser WebSocket
 - `GET /v2/ws?token={jwt}&clientId={clientId}` upgrades a user-level multiplexed browser WebSocket
+- `POST /api/channels/notify`
+- `POST /api/users/notify`
+- `POST /api/operations/park`
 - `POST /api/operations/init`
 - `POST /api/operations/push-event`
 - `POST /api/operations/push-events`
@@ -37,9 +40,13 @@ The original Cloudflare Worker Agent Gateway remains the reference implementatio
 - `POST /api/operations/llm-close`
 - `GET /api/operations/status?operationId={operationId}`
 
-All `/api/operations/*` endpoints require `Authorization: Bearer <SERVICE_TOKEN>`. The `/ws` endpoint authenticates via the first WebSocket message, which carries either a JWT signed by the LobeHub Server (verified against `JWKS_PUBLIC_KEY`) or the shared service token.
+The notification endpoints accept up to 500 `userIds` and return HTTP 202 with the unique recipient count in `accepted`. Connected v2 sessions receive `channel_changed` with `channelId`, optional `version` and optional `message` (an object up to 4096 bytes), or `user_changed` with `topic`.
 
-Protocol v2 authenticates during the `/v2/ws` upgrade. `token` is required; `tokenType` defaults to `jwt` and may be `apiKey`. API keys, on `/v2/ws` and in v1 `auth` messages alike, are verified against `LOBE_API_BASE_URL`; a client-supplied `serverUrl` is ignored. Authentication failures complete the WebSocket upgrade and immediately close it with code `4401` and reason `auth_expired` or `auth_failed`, allowing browser clients to distinguish refreshable credentials. A successful connection receives:
+To suspend inactivity checks during a deferred tool, send `operationId`, `parkedUntil` (Unix milliseconds) and optional `stepIndex` to the park endpoint. Overlapping waits keep the latest deadline. A later step or status change resumes normal checks. Tool results forwarded to LobeHub include `operationId` and `deferred`.
+
+All service HTTP endpoints under `/api/` require `Authorization: Bearer <SERVICE_TOKEN>`. The `/ws` endpoint authenticates via the first WebSocket message, which carries either a JWT signed by the LobeHub Server (verified against `JWKS_PUBLIC_KEY`) or the shared service token.
+
+Protocol v2 authenticates during the `/v2/ws` upgrade. `token` is required; `tokenType` defaults to `jwt` and may be `apiKey`. Both versions use the API key origin settings below and reject JWT purposes starting with `agent-runtime-`. Authentication failures complete the WebSocket upgrade and immediately close it with code `4401` and reason `auth_expired` or `auth_failed`, allowing browser clients to distinguish refreshable credentials. A successful connection receives:
 
 ```json
 { "type": "ready", "userId": "user-id", "connectionId": "...", "protocol": 2 }
@@ -62,6 +69,7 @@ The inactivity watchdog starts at operation initialization. Every backend activi
 | `PORT` | `8787` | HTTP listen port. |
 | `SERVICE_TOKEN` | required | Shared service token for `/api/operations/*` and WebSocket service-token auth. The process refuses to start without it. |
 | `JWKS_PUBLIC_KEY` | empty | JWKS JSON containing an RS256 public key for JWT WebSocket auth. |
+| `API_KEY_SERVER_ORIGINS` | empty | Comma-separated trusted API key verification origins. When set, the client must supply a matching `serverUrl`. When empty, the gateway ignores `serverUrl` and uses `LOBE_API_BASE_URL`. |
 | `LOBE_API_BASE_URL` | `https://app.lobehub.com` | LobeHub API base URL used for API key WebSocket auth and backend callbacks such as abandoned-operation reconciliation and tool-result forwarding. Point this at your own LobeHub instance for self-hosted deployments. |
 | `READ_TIMEOUT` | `30s` | Go HTTP server read timeout. |
 | `WRITE_TIMEOUT` | `1m` | Go HTTP server write timeout. |
@@ -83,7 +91,7 @@ AGENT_GATEWAY_SERVICE_TOKEN=dev-secret
 
 `AGENT_GATEWAY_URL` is consumed by **both** the LobeHub Server (as a server-to-server fetch target for `/api/operations/*`) and the browser (as the WebSocket origin). In a self-hosted deployment behind a reverse proxy, set it to the public URL the browser can reach — the server will route through the same URL.
 
-`JWKS_PUBLIC_KEY` must contain the public half of the same RSA key that LobeHub Server uses to sign internal JWTs (`JWKS_KEY` on the server). The gateway only reads the `kty`, `alg`, `n`, and `e` fields, so it is safe to pass the same JWKS JSON that contains the private key — the private fields are ignored.
+Supply the RS256 public keys in `JWKS_PUBLIC_KEY`. Each JWT must select exactly one key. Keys without `kid` use their RFC 7638 thumbprint. During rotation, include both keys and restart the gateway after changing the environment.
 
 ## When does this gateway get used?
 

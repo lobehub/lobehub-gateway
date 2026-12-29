@@ -15,6 +15,7 @@ import (
 const (
 	defaultAuthTimeout          = 10 * time.Second
 	defaultHeartbeatTimeout     = 90 * time.Second
+	agentRunStaleHeartbeat      = 65 * time.Second
 	defaultToolCallTimeout      = 30 * time.Second
 	minToolCallTimeout          = 5 * time.Second
 	toolCallRecoveryWindow      = 45 * time.Second
@@ -62,6 +63,7 @@ func (s *Server) hub(userID string) *hub {
 		return existing
 	}
 	h := newHub(userID)
+	h.heartbeatTimeout = s.heartbeatTimeout
 	s.hubs[userID] = h
 	return h
 }
@@ -108,9 +110,11 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 
 	now := time.Now().UnixMilli()
 	h := s.hub(userID)
+	arch := []rune(strings.TrimSpace(r.URL.Query().Get("architecture")))
 	conn := &connection{
 		att: DeviceAttachment{
 			Authenticated: false,
+			Architecture:  string(arch[:min(len(arch), 20)]),
 			Channel:       r.URL.Query().Get("channel"),
 			ConnectedAt:   now,
 			ConnectionID:  defaultString(r.URL.Query().Get("connectionId"), defaultString(r.URL.Query().Get("deviceId"), "unknown")),
@@ -177,8 +181,8 @@ func (s *Server) handleDeviceAPI(w http.ResponseWriter, r *http.Request, body de
 }
 
 func (s *Server) handleStatus(w http.ResponseWriter, _ *http.Request, body deviceHTTPBody) {
-	connections := s.hub(body.UserID).authenticatedConnections()
-	writeJSON(w, http.StatusOK, map[string]any{"deviceCount": s.hub(body.UserID).deviceCount(), "online": len(connections) > 0})
+	count := s.hub(body.UserID).deviceCount()
+	writeJSON(w, http.StatusOK, map[string]any{"deviceCount": count, "online": count > 0})
 }
 
 func (s *Server) handleDevices(w http.ResponseWriter, _ *http.Request, body deviceHTTPBody) {
@@ -188,8 +192,9 @@ func (s *Server) handleDevices(w http.ResponseWriter, _ *http.Request, body devi
 func (s *Server) handleToolCall(w http.ResponseWriter, _ *http.Request, body deviceHTTPBody) {
 	h := s.hub(body.UserID)
 	timeout := normalizeToolCallTimeout(body.Timeout)
+	recovery := body.recoveryWindow()
 	// Recovery can outlast the HTTP server's default write timeout.
-	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(timeout + toolCallRecoveryWindow + 5*time.Second))
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(timeout + recovery + 5*time.Second))
 	requestID := randomID()
 
 	request := map[string]any{
@@ -202,26 +207,27 @@ func (s *Server) handleToolCall(w http.ResponseWriter, _ *http.Request, body dev
 		request["operationId"] = body.OperationID
 	}
 
-	msg, status := h.dispatchToolCall(body.DeviceID, requestID, timeout+toolCallRecoveryWindow, request)
+	msg, status := h.dispatchToolCall(body, requestID, timeout, recovery, request)
 	switch status {
 	case dispatchOK:
 		writeMergedResult(w, http.StatusOK, true, msg.Result)
 	case dispatchTimeout:
 		writeJSON(w, http.StatusGatewayTimeout, map[string]any{"content": "工具调用超时（" + formatSeconds(timeout) + "s）", "error": "TIMEOUT", "success": false})
 	case dispatchOffline:
+		if _, failure := h.target(body.DeviceID, body.ClientKinds, "", false); failure["error"] == "NO_CAPABLE_CONNECTION" {
+			failure["content"] = "设备上没有能处理此请求的客户端"
+			writeJSON(w, 503, failure)
+			return
+		}
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"content": "桌面设备不在线", "error": "DEVICE_OFFLINE", "success": false})
 	}
 }
 
 func (s *Server) handleSystemInfo(w http.ResponseWriter, _ *http.Request, body deviceHTTPBody) {
 	h := s.hub(body.UserID)
-	if len(h.authenticatedConnections()) == 0 {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "DEVICE_OFFLINE", "success": false})
-		return
-	}
-	target := h.target(body.DeviceID)
+	target, failure := h.target(body.DeviceID, body.ClientKinds, "", false)
 	if target == nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "DEVICE_NOT_FOUND", "success": false})
+		writeJSON(w, http.StatusServiceUnavailable, failure)
 		return
 	}
 	timeout := timeoutOrDefault(body.Timeout, defaultSystemInfoTimeout)
@@ -244,13 +250,9 @@ func (s *Server) handleRPC(w http.ResponseWriter, _ *http.Request, body deviceHT
 		return
 	}
 	h := s.hub(body.UserID)
-	if len(h.authenticatedConnections()) == 0 {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "DEVICE_OFFLINE", "success": false})
-		return
-	}
-	target := h.target(body.DeviceID)
+	target, failure := h.target(body.DeviceID, body.ClientKinds, body.ConnectionID, false)
 	if target == nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "DEVICE_NOT_FOUND", "success": false})
+		writeJSON(w, http.StatusServiceUnavailable, failure)
 		return
 	}
 	timeout := timeoutOrDefault(body.Timeout, defaultDeviceRPCTimeout)
@@ -269,7 +271,16 @@ func (s *Server) handleRPC(w http.ResponseWriter, _ *http.Request, body deviceHT
 	msg, status := h.dispatch(target, requestID, timeout, request)
 	switch status {
 	case dispatchOK:
-		writeRawResult(w, http.StatusOK, msg.Result)
+		var result map[string]json.RawMessage
+		if json.Unmarshal(msg.Result, &result) != nil || result == nil {
+			result = map[string]json.RawMessage{}
+		}
+		client := map[string]string{"connectionId": target.att.ConnectionID}
+		if target.att.Channel != "" {
+			client["channel"] = target.att.Channel
+		}
+		result["client"], _ = json.Marshal(client)
+		writeJSON(w, http.StatusOK, result)
 	case dispatchTimeout:
 		writeJSON(w, http.StatusGatewayTimeout, map[string]any{"error": "TIMEOUT", "success": false})
 	case dispatchOffline:
@@ -279,13 +290,12 @@ func (s *Server) handleRPC(w http.ResponseWriter, _ *http.Request, body deviceHT
 
 func (s *Server) handleMessageAPI(w http.ResponseWriter, _ *http.Request, body deviceHTTPBody) {
 	h := s.hub(body.UserID)
-	if len(h.authenticatedConnections()) == 0 {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"content": "桌面设备不在线", "error": "DEVICE_OFFLINE", "success": false})
-		return
-	}
-	target := h.target(body.DeviceID)
+	target, failure := h.target(body.DeviceID, body.ClientKinds, "", false)
 	if target == nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "DEVICE_NOT_FOUND", "success": false})
+		if failure["error"] == "DEVICE_OFFLINE" {
+			failure["content"] = "桌面设备不在线"
+		}
+		writeJSON(w, http.StatusServiceUnavailable, failure)
 		return
 	}
 	timeout := timeoutOrDefault(body.Timeout, defaultDeviceMessageTimeout)
@@ -316,20 +326,16 @@ func (s *Server) handleAgentRun(w http.ResponseWriter, _ *http.Request, body dev
 		return
 	}
 	h := s.hub(body.UserID)
-	if len(h.authenticatedConnections()) == 0 {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "DEVICE_OFFLINE", "success": false})
-		return
-	}
-	target := h.target(body.DeviceID)
+	target, failure := h.target(body.DeviceID, body.ClientKinds, "", true)
 	if target == nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "DEVICE_NOT_FOUND", "success": false})
+		writeJSON(w, http.StatusServiceUnavailable, failure)
 		return
 	}
 	timeout := timeoutOrDefault(body.Timeout, defaultAgentRunTimeout)
 	key := body.OperationID
 
-	// Forward the request body verbatim minus deviceId/timeout, mirroring the
-	// upstream TypeScript `const { deviceId, timeout, ...runParams } = body;
+	// Forward the request body verbatim minus clientKinds/deviceId/timeout, mirroring the
+	// upstream TypeScript `const { clientKinds, deviceId, timeout, ...runParams } = body;
 	// ws.send({ type: 'agent_run_request', ...runParams })` spread. Every
 	// optional field (args, imageList, assistantMessageId, ingestWorkspaceId,
 	// resumeFallbackSystemContext, workspaceId, ...) and future additions
@@ -359,7 +365,7 @@ func (s *Server) handleAgentRun(w http.ResponseWriter, _ *http.Request, body dev
 }
 
 // agentRunRequestPayload builds the `agent_run_request` WebSocket payload by
-// forwarding every field of the HTTP request body except `deviceId` and
+// forwarding every field of the HTTP request body except `clientKinds`, `deviceId` and
 // `timeout`, then injecting `type: "agent_run_request"`. Field values are kept
 // as raw JSON so empty arrays/objects and nulls survive verbatim, matching the
 // upstream spread semantics.
@@ -368,6 +374,7 @@ func agentRunRequestPayload(raw json.RawMessage) (map[string]any, error) {
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return nil, err
 	}
+	delete(fields, "clientKinds")
 	delete(fields, "deviceId")
 	delete(fields, "timeout")
 
@@ -403,14 +410,17 @@ func writeMergedResult(w http.ResponseWriter, status int, success bool, result j
 	writeJSON(w, status, merged)
 }
 
-func writeRawResult(w http.ResponseWriter, status int, result json.RawMessage) {
-	if len(result) == 0 {
-		writeJSON(w, status, map[string]any{"success": false})
-		return
+func (b deviceHTTPBody) recoveryWindow() time.Duration {
+	if ms := b.RecoveryWindowMS; ms != nil {
+		return time.Duration(max(0, min(*ms, float64(toolCallRecoveryWindow.Milliseconds())))) * time.Millisecond
 	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_, _ = w.Write(result)
+	var tool struct {
+		APIName string `json:"apiName"`
+	}
+	if json.Unmarshal(b.ToolCall, &tool) == nil && (tool.APIName == "cancelHeteroTask" || tool.APIName == "cancelNativeOperation") {
+		return 0
+	}
+	return toolCallRecoveryWindow
 }
 
 func timeoutOrDefault(ms int, fallback time.Duration) time.Duration {

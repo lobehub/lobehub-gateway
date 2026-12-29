@@ -18,8 +18,8 @@
 
 本仓库的协议基准是两份独立参考实现：
 
-- `device-gateway`：`b0bbeab8fef29f7607f432f0cfa481409410dca8`
-- `agent-gateway`：`2986083b5c2e570ed3df0242c97532e556b62a70`
+- `device-gateway`：`2bbc8d3c3511e76056f692d2d44acaff02e3383b`
+- `agent-gateway`：`5a21af414d9f5d3f1ce1acbffefc4853dfe91b9c`
 
 对于已经实现的 gateway 服务，对齐目标是兼容这些参考实现暴露的公开 HTTP 路由、WebSocket 消息、请求和响应结构、认证行为、路由语义以及超时行为。同时，Go 版本仍然保持面向自托管的单实例运行时定位。
 
@@ -29,6 +29,7 @@
 
 - 管理 API 和管理侧上报。
 - 网关管理指标。
+- Exec Relay、设备串流与 TURN、Document Room、Go Agent Runtime 桥接及 Data Plane 路由。
 - Durable Object 存储和 WebSocket 休眠。
 - 多实例协调。
 - 地理位置上报。
@@ -81,7 +82,8 @@ lobehub-gateway-go/
 | 变量 | 默认值 | 共享 | 说明 |
 | --- | --- | --- | --- |
 | `SERVICE_TOKEN` | — | 是 | 服务认证令牌（必填） |
-| `JWKS_PUBLIC_KEY` | — | 是 | JWT 验证用的 JWKS 公钥 |
+| `JWKS_PUBLIC_KEY` | — | 是 | RS256 公钥集。多把签名公钥并存时，JWT 需要唯一匹配的 `kid` |
+| `API_KEY_SERVER_ORIGINS` | — | 是 | 以逗号分隔的 API Key 校验来源白名单。配置后客户端必须提供来源匹配的 `serverUrl`。留空时忽略 `serverUrl`，使用 `LOBE_API_BASE_URL`。 |
 | `LOBE_API_BASE_URL` | `https://app.lobehub.com` | 是 | LobeHub API 基础地址，同时用于校验 WebSocket API Key 认证 |
 | `AGENT_PORT` | `8787` | 仅 Agent | Agent 网关监听端口 |
 | `DEVICE_PORT` | `8788` | 仅 Device | Device 网关监听端口 |
@@ -122,7 +124,7 @@ docker run --rm \
 SERVICE_TOKEN=your-token docker compose -f docker/docker-compose.yml up -d --build
 ```
 
-Compose 文件使用统一二进制的默认监听端口，并透传 `SERVICE_TOKEN`、`JWKS_PUBLIC_KEY` 和 `LOBE_API_BASE_URL`。如需使用自定义监听端口或超时，请在 Compose 服务的 `environment` 中添加上表对应变量；修改 `AGENT_PORT` 或 `DEVICE_PORT` 时还需同步更新 `ports` 映射。
+Compose 文件使用统一二进制的默认监听端口，并透传 `SERVICE_TOKEN`、`JWKS_PUBLIC_KEY`、`API_KEY_SERVER_ORIGINS` 和 `LOBE_API_BASE_URL`。如需使用自定义监听端口或超时，请在 Compose 服务的 `environment` 中添加上表对应变量；修改 `AGENT_PORT` 或 `DEVICE_PORT` 时还需同步更新 `ports` 映射。
 
 CD 工作流会发布 linux/amd64 和 linux/arm64 多架构镜像。默认地址为 `ghcr.io/lobehub/lobehub-gateway:<version>`；仓库维护者可以通过 Actions secret `DOCKER_IMAGE` 覆盖目标地址。被选为默认版本的稳定 Release 还会发布 `latest` 标签。
 

@@ -559,6 +559,19 @@ func expectedAccept(key string) string {
 
 func testJWTSigner(t *testing.T) (string, func(string, time.Time, time.Time) string) {
 	t.Helper()
+	jwks, sign := testClaimSigner(t)
+	return jwks, func(sub string, exp, nbf time.Time) string {
+		return sign("", map[string]any{
+			"exp": exp.Unix(),
+			"iat": time.Now().Unix(),
+			"nbf": nbf.Unix(),
+			"sub": sub,
+		})
+	}
+}
+
+func testClaimSigner(t *testing.T) (string, func(string, map[string]any) string) {
+	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
@@ -577,18 +590,17 @@ func testJWTSigner(t *testing.T) (string, func(string, time.Time, time.Time) str
 		t.Fatal(err)
 	}
 
-	return string(jwks), func(sub string, exp time.Time, nbf time.Time) string {
+	return string(jwks), func(kid string, claims map[string]any) string {
 		t.Helper()
-		header, err := json.Marshal(map[string]any{"alg": "RS256", "typ": "JWT"})
+		fields := map[string]string{"alg": "RS256", "typ": "JWT"}
+		if kid != "" {
+			fields["kid"] = kid
+		}
+		header, err := json.Marshal(fields)
 		if err != nil {
 			t.Fatal(err)
 		}
-		payload, err := json.Marshal(map[string]any{
-			"exp": exp.Unix(),
-			"iat": time.Now().Unix(),
-			"nbf": nbf.Unix(),
-			"sub": sub,
-		})
+		payload, err := json.Marshal(claims)
 		if err != nil {
 			t.Fatal(err)
 		}

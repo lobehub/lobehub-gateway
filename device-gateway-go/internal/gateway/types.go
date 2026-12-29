@@ -1,8 +1,12 @@
 package gateway
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"slices"
+)
 
 type DeviceAttachment struct {
+	Architecture  string `json:"architecture,omitempty"`
 	Authenticated bool   `json:"authenticated"`
 	Channel       string `json:"channel,omitempty"`
 	ConnectedAt   int64  `json:"connectedAt"`
@@ -20,11 +24,12 @@ type DeviceConnection struct {
 }
 
 type GatewayDevice struct {
-	Channels    []DeviceConnection `json:"channels"`
-	ConnectedAt int64              `json:"connectedAt"`
-	DeviceID    string             `json:"deviceId"`
-	Hostname    string             `json:"hostname"`
-	Platform    string             `json:"platform"`
+	Architecture string             `json:"architecture,omitempty"`
+	Channels     []DeviceConnection `json:"channels"`
+	ConnectedAt  int64              `json:"connectedAt"`
+	DeviceID     string             `json:"deviceId"`
+	Hostname     string             `json:"hostname"`
+	Platform     string             `json:"platform"`
 }
 
 type authMessage struct {
@@ -43,23 +48,57 @@ type rpcEnvelope struct {
 	Type        string          `json:"type"`
 }
 
+type clientKinds []string
+
+// A nonempty filter with only unknown entries must match no clients.
+func (k *clientKinds) UnmarshalJSON(raw []byte) error {
+	var values []any
+	if json.Unmarshal(raw, &values) != nil || len(values) == 0 {
+		return nil
+	}
+	*k = clientKinds{}
+	for _, v := range values {
+		if v == "cli" || v == "desktop" {
+			*k = append(*k, v.(string))
+		}
+	}
+	return nil
+}
+
+func (k clientKinds) matches(channel string) bool {
+	if k == nil {
+		return true
+	}
+	switch channel {
+	case "desktop-dev":
+		channel = "desktop"
+	case "cli-dev":
+		channel = "cli"
+	}
+	return slices.Contains(k, channel)
+}
+
 type deviceHTTPBody struct {
-	AgentType       string          `json:"agentType,omitempty"`
-	API             json.RawMessage `json:"api,omitempty"`
-	CWD             string          `json:"cwd,omitempty"`
-	DeviceID        string          `json:"deviceId,omitempty"`
-	JWT             string          `json:"jwt,omitempty"`
-	Method          string          `json:"method,omitempty"`
-	OperationID     string          `json:"operationId,omitempty"`
-	Params          json.RawMessage `json:"params,omitempty"`
-	Prompt          string          `json:"prompt,omitempty"`
-	ResumeSessionID string          `json:"resumeSessionId,omitempty"`
-	Since           json.RawMessage `json:"since,omitempty"`
-	SystemContext   string          `json:"systemContext,omitempty"`
-	Timeout         int             `json:"timeout,omitempty"`
-	ToolCall        json.RawMessage `json:"toolCall,omitempty"`
-	TopicID         string          `json:"topicId,omitempty"`
-	UserID          string          `json:"userId"`
+	ClientKinds      clientKinds     `json:"clientKinds"`
+	ConnectionID     string          `json:"connectionId"`
+	RecoveryWindowMS *float64        `json:"recoveryWindowMs"`
+	Completion       json.RawMessage `json:"completion"`
+	AgentType        string          `json:"agentType,omitempty"`
+	API              json.RawMessage `json:"api,omitempty"`
+	CWD              string          `json:"cwd,omitempty"`
+	DeviceID         string          `json:"deviceId,omitempty"`
+	JWT              string          `json:"jwt,omitempty"`
+	Method           string          `json:"method,omitempty"`
+	OperationID      string          `json:"operationId,omitempty"`
+	Params           json.RawMessage `json:"params,omitempty"`
+	Prompt           string          `json:"prompt,omitempty"`
+	ResumeSessionID  string          `json:"resumeSessionId,omitempty"`
+	Since            json.RawMessage `json:"since,omitempty"`
+	SystemContext    string          `json:"systemContext,omitempty"`
+	Timeout          int             `json:"timeout,omitempty"`
+	ToolCall         json.RawMessage `json:"toolCall,omitempty"`
+	TopicID          string          `json:"topicId,omitempty"`
+	UserID           string          `json:"userId"`
 
 	// rawPayload preserves the original HTTP request body so handlers that need
 	// verbatim forwarding (e.g. agent run) can mirror the upstream TypeScript

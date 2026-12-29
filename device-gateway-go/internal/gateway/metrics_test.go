@@ -346,7 +346,7 @@ func TestMetricCleanupWithoutTraffic(t *testing.T) {
 }
 
 func TestDeviceMetricsWebSocketAndHTTP(t *testing.T) {
-	s := NewServer(Config{ServiceToken: "service-token"})
+	s, deviceToken := newTestDeviceServer(t)
 	ts := httptest.NewServer(s.Routes())
 	defer ts.Close()
 	t.Cleanup(func() {
@@ -362,7 +362,7 @@ func TestDeviceMetricsWebSocketAndHTTP(t *testing.T) {
 	sample := metricJSON(at)
 	// Unauthenticated data must neither be stored nor acknowledged.
 	device.sendJSON(t, map[string]any{"type": "device_metrics", "batchId": "before-auth", "samples": []json.RawMessage{sample}})
-	device.sendJSON(t, map[string]any{"type": "auth", "token": "service-token"})
+	device.sendJSON(t, map[string]any{"type": "auth", "token": deviceToken})
 	assertWSJSON(t, device, map[string]any{"type": "auth_success"})
 	res := postJSON(t, ts.URL+"/api/device/metrics", "service-token", `{"userId":"u1","deviceId":"d1"}`)
 	assertJSON(t, res, map[string]any{"samples": []any{}})
@@ -400,14 +400,14 @@ func TestDeviceMetricsWebSocketAndHTTP(t *testing.T) {
 	res = postJSON(t, ts.URL+"/api/device/metrics", "service-token", `{"deviceId":"d1"}`)
 	assertStatus(t, res, 400)
 	assertBody(t, res, "Missing userId")
-	fresh := NewServer(Config{ServiceToken: "service-token"})
+	fresh, _ := newTestDeviceServer(t)
 	if got := fresh.metrics.read(metricKey{"u1", "d1"}, 0, time.Now()); len(got) != 0 {
 		t.Fatal("new process retained metric history")
 	}
 }
 
 func TestDeviceMetricsDiskWebSocketAndHTTP(t *testing.T) {
-	s := NewServer(Config{ServiceToken: "service-token"})
+	s, deviceToken := newTestDeviceServer(t)
 	ts := httptest.NewServer(s.Routes())
 	defer ts.Close()
 	t.Cleanup(func() {
@@ -419,7 +419,7 @@ func TestDeviceMetricsDiskWebSocketAndHTTP(t *testing.T) {
 	})
 	device := dialTestWS(t, ts.URL, "/ws?userId=u1&deviceId=d1")
 	defer device.close()
-	device.sendJSON(t, map[string]any{"type": "auth", "token": "service-token"})
+	device.sendJSON(t, map[string]any{"type": "auth", "token": deviceToken})
 	assertWSJSON(t, device, map[string]any{"type": "auth_success"})
 	at := float64(time.Now().UnixMilli())
 	sample := func(observedAt float64, patch func(map[string]any)) json.RawMessage {

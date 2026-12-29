@@ -16,7 +16,7 @@
 ## 接口
 
 - `GET /health` 返回 `OK`
-- `GET /ws?userId=&deviceId=&connectionId=&channel=&hostname=&platform=` 升级为设备 WebSocket 连接
+- `GET /ws?userId=&deviceId=&connectionId=&channel=&hostname=&platform=&architecture=` 升级为设备 WebSocket 连接
 - `POST /api/device/status`
 - `POST /api/device/devices`
 - `POST /api/device/message-api`
@@ -26,9 +26,15 @@
 - `POST /api/device/rpc`
 - `POST /api/device/agent/run`
 
-所有 `/api/device/*` 接口都需要 `Authorization: Bearer <SERVICE_TOKEN>`，JSON 请求体必须包含 `userId`。设备 WebSocket 同样需要 `userId`，JWT 与 API Key 认证都必须与该用户一致。API Key（`tokenType: "apiKey"`）始终由 `LOBE_API_BASE_URL` 校验，auth 消息中的 `serverUrl` 会被忽略。不支持 Workspace 设备池及工作区 JWT 路由，额外的 `workspaceId` 字段不会改变设备路由。
+所有 `/api/device/*` 接口都要求 `Authorization: Bearer <SERVICE_TOKEN>`，JSON 请求体必须包含 `userId`。设备 WebSocket 只接受与该用户匹配的 API Key 或 JWT，拒绝 Service Token。个人 OIDC 令牌要求 `sub` 非空、无 `purpose` 且 `aud` 包含 `urn:lobehub:chat`。`managed-device` 令牌的 `device_id` 必须匹配握手设备。不支持工作区凭证。
 
-工具调用在重连重发时保留同一 request ID，并绑定首次选定的设备与连接。首次发送后最多重发三次。等待时间为执行超时（默认 30 秒，最少 5 秒）加 45 秒恢复窗口。始终未成功投递时返回 `503 DEVICE_OFFLINE`；成功投递但未收到结果时返回 `504 TIMEOUT`。
+在 `JWKS_PUBLIC_KEY` 中配置 RS256 公钥集。每个 JWT 必须唯一匹配一把公钥。公钥缺少 `kid` 时使用 RFC 7638 指纹。轮换期间同时配置新旧公钥，修改环境变量后重启网关。
+
+工具调用、RPC、系统信息、消息 API 和 Agent Run 接受 `clientKinds`（`cli`、`desktop`，包含各自的开发通道）。省略或传空数组时不限客户端类型。在线设备无匹配客户端时返回 `503 NO_CAPABLE_CONNECTION`。RPC 响应包含 `client.connectionId` 和可选的 `client.channel`。再次请求可传 `connectionId` 指定同一连接。若设备仅剩其他连接则返回 `503 CONNECTION_OFFLINE`。设备列表可包含 `architecture`。心跳超过 90 秒视为离线，Agent Run 在选中连接静默超过 65 秒时即拒绝派发。
+
+工具调用保留同一请求 ID，并绑定首次选定的设备与连接，最多重发三次。总等待时间为执行超时（默认 30 秒，最少 5 秒）加 `recoveryWindowMs`（0–45000，默认 45000，`cancelHeteroTask` 和 `cancelNativeOperation` 默认 0）。设为 0 时无法投递立即失败。未投递返回 `503 DEVICE_OFFLINE`，已投递但未收到结果返回 `504 TIMEOUT`。
+
+需要延迟结果时传入 `operationId` 和 `completion: { toolCallId, callbackUrl, ttlMs }`。该对象中仅 `toolCallId` 会发给设备。网关携带服务令牌将 `tool_call_completion` 结果 POST 到登记的 HTTP(S) 地址，请使用可信服务端点。设备收到的 `tool_call_completion_ack` 状态为 `delivered`、`retry` 或 `rejected`。每个用户最多保留 200 条内存登记，有效期为 1 分钟至 3 小时。
 
 不实现设备隧道（LobeHub 的 alpha 实验功能）。工具调用恢复的等待时间可以超出通用 HTTP `WRITE_TIMEOUT`，反向代理需允许执行超时加 45 秒恢复窗口。
 
@@ -47,8 +53,9 @@
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
 | `PORT` | `8787` | HTTP 监听端口。 |
-| `SERVICE_TOKEN` | 必填 | `/api/device/*` 与 WebSocket service-token 认证共用的服务令牌。未设置时进程会拒绝启动。 |
+| `SERVICE_TOKEN` | 必填 | 用于 HTTP 服务接口和延迟结果回调认证。 |
 | `JWKS_PUBLIC_KEY` | 空 | 包含 RS256 公钥的 JWKS JSON，用于 WebSocket JWT 认证。 |
+| `API_KEY_SERVER_ORIGINS` | 空 | 以逗号分隔的 API Key 校验来源白名单。配置后客户端必须提供来源匹配的 `serverUrl`。留空时忽略 `serverUrl`，使用 `LOBE_API_BASE_URL`。 |
 | `LOBE_API_BASE_URL` | `https://app.lobehub.com` | 校验 WebSocket API Key 认证的 LobeHub 服务地址。自托管部署需指向你自己的 LobeHub 实例。 |
 | `READ_TIMEOUT` | `30s` | Go HTTP 服务器读取超时时间。 |
 | `WRITE_TIMEOUT` | `1m` | Go HTTP 服务器写入超时时间。 |

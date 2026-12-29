@@ -18,8 +18,8 @@ The original gateway implementations remain the protocol reference. This reposit
 
 The protocol baseline for this repository is the pair of standalone reference implementations:
 
-- `device-gateway` at `b0bbeab8fef29f7607f432f0cfa481409410dca8`
-- `agent-gateway` at `2986083b5c2e570ed3df0242c97532e556b62a70`
+- `device-gateway` at `2bbc8d3c3511e76056f692d2d44acaff02e3383b`
+- `agent-gateway` at `5a21af414d9f5d3f1ce1acbffefc4853dfe91b9c`
 
 For implemented gateway services, the target is compatibility with the public HTTP routes, WebSocket messages, request and response shapes, authentication behavior, routing semantics, and timeout behavior exposed by those reference implementations. This target intentionally keeps the Go runtime self-hosted and single-instance oriented.
 
@@ -29,6 +29,7 @@ The alignment target does not include the following capabilities:
 
 - Admin APIs and admin reporting.
 - Gateway management metrics.
+- Exec Relay, device streaming and TURN, Document Room, Go Agent Runtime bridges, and Data Plane routing.
 - Durable Object storage and WebSocket hibernation.
 - Multi-instance coordination.
 - Geo reporting.
@@ -81,7 +82,8 @@ Each sub-project remains an independent Go module and can be built/tested on its
 | Variable | Default | Shared | Description |
 | --- | --- | --- | --- |
 | `SERVICE_TOKEN` | — | Yes | Service auth token (required) |
-| `JWKS_PUBLIC_KEY` | — | Yes | JWKS public key for JWT verification |
+| `JWKS_PUBLIC_KEY` | — | Yes | RS256 public JWKS. Multiple signing keys require a unique matching `kid` |
+| `API_KEY_SERVER_ORIGINS` | — | Yes | Comma-separated trusted API key verification origins. When set, the client must supply a matching `serverUrl`. When empty, the gateway ignores `serverUrl` and uses `LOBE_API_BASE_URL`. |
 | `LOBE_API_BASE_URL` | `https://app.lobehub.com` | Yes | LobeHub API base URL; also verifies API key WebSocket auth |
 | `AGENT_PORT` | `8787` | Agent only | Agent gateway listen port |
 | `DEVICE_PORT` | `8788` | Device only | Device gateway listen port |
@@ -122,7 +124,7 @@ Or start the provided Compose service:
 SERVICE_TOKEN=your-token docker compose -f docker/docker-compose.yml up -d --build
 ```
 
-The Compose file uses the unified binary's default listener ports and forwards `SERVICE_TOKEN`, `JWKS_PUBLIC_KEY`, and `LOBE_API_BASE_URL`. To use custom listener ports or timeout values, add the corresponding variables from the table above to the Compose service's `environment` section and update its `ports` mappings when changing `AGENT_PORT` or `DEVICE_PORT`.
+The Compose file uses the unified binary's default listener ports and forwards `SERVICE_TOKEN`, `JWKS_PUBLIC_KEY`, `API_KEY_SERVER_ORIGINS`, and `LOBE_API_BASE_URL`. To use custom listener ports or timeout values, add the corresponding variables from the table above to the Compose service's `environment` section and update its `ports` mappings when changing `AGENT_PORT` or `DEVICE_PORT`.
 
 The CD workflow publishes a multi-architecture image for linux/amd64 and linux/arm64. By default it is published as `ghcr.io/lobehub/lobehub-gateway:<version>`; repository maintainers can override the destination with the `DOCKER_IMAGE` Actions secret. Stable releases selected as the default version also publish the `latest` tag.
 

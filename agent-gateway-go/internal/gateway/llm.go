@@ -145,6 +145,7 @@ func (s *Server) handleLLM(w http.ResponseWriter, r *http.Request, body operatio
 	}
 	op.bufferLocked(id, message)
 	op.lastEventAt, op.lastEventTyp = time.Now(), eventType
+	op.resumeIfNeededLocked(eventType, &data.StepIndex)
 	op.scheduleWatchdogLocked()
 	connections := op.authenticatedConnectionsLocked()
 	if eventType == "llm_execute" {

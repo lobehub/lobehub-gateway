@@ -59,6 +59,8 @@ type operation struct {
 	pendingInput     map[string]pendingInput
 	record           operationRecord
 	watchdog         *time.Timer
+	parkedUntil      int64
+	parkedStep       *int
 	openLLM          map[string]openLLMCall
 }
 
@@ -97,6 +99,7 @@ func (o *operation) init(operationID string, userID string, meta *operationMeta)
 	o.stopCleanupLocked()
 	o.lastEventAt = time.Now()
 	o.lastEventTyp = "operation_init"
+	o.parkedUntil, o.parkedStep = 0, nil
 	o.scheduleWatchdogLocked()
 	connections := make([]*operationConnection, 0, len(o.connections))
 	for conn := range o.connections {
@@ -158,6 +161,7 @@ func (o *operation) pushEvent(event agentStreamEvent) {
 	payload := o.bufferLocked(id, msg)
 	o.lastEventAt = time.Now()
 	o.lastEventTyp = event.Type
+	o.resumeIfNeededLocked(event.Type, &event.StepIndex)
 	o.scheduleWatchdogLocked()
 	connections := o.authenticatedConnectionsLocked()
 	o.queueHubEventLocked(msg)
@@ -179,6 +183,7 @@ func (o *operation) broadcastToolExecute(event agentStreamEvent) {
 	payload := o.bufferLocked(id, msg)
 	o.lastEventAt = time.Now()
 	o.lastEventTyp = event.Type
+	o.resumeIfNeededLocked(event.Type, &event.StepIndex)
 	o.scheduleWatchdogLocked()
 	connections := o.authenticatedConnectionsLocked()
 	o.queueHubEventLocked(msg)
@@ -227,6 +232,7 @@ func (o *operation) updateStatus(status SessionStatus, summary string) {
 	o.queueHubEventLocked(msg)
 	o.lastEventAt = time.Now()
 	o.lastEventTyp = "status_change"
+	o.resumeIfNeededLocked("status_change", nil)
 	o.scheduleWatchdogLocked()
 	connections := o.authenticatedConnectionsLocked()
 	if isTerminalStatus(status) {
@@ -530,12 +536,35 @@ func (o *operation) authenticatedConnectionsLocked() []*operationConnection {
 	return connections
 }
 
+func (o *operation) park(until int64, step *int) int64 {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.parkedUntil == 0 || until > o.parkedUntil {
+		o.parkedUntil = until
+	}
+	if step != nil && (o.parkedStep == nil || *step > *o.parkedStep) {
+		o.parkedStep = step
+	}
+	o.scheduleWatchdogLocked()
+	return o.parkedUntil
+}
+
+// Closing events from the parking step itself do not signal a resume.
+func (o *operation) resumeIfNeededLocked(kind string, step *int) {
+	if kind == "status_change" || o.parkedStep == nil || (step != nil && *step > *o.parkedStep) {
+		o.parkedUntil, o.parkedStep = 0, nil
+	}
+}
+
 func (o *operation) scheduleWatchdogLocked() {
 	if o.lastEventAt.IsZero() || isTerminalStatus(o.record.Status) {
 		return
 	}
 	timeout := o.watchdogTimeoutLocked()
 	due := o.lastEventAt.Add(timeout)
+	if o.parkedUntil > time.Now().UnixMilli() {
+		due = time.UnixMilli(o.parkedUntil)
+	}
 	delay := time.Until(due)
 	if delay < 0 {
 		delay = 0
@@ -555,7 +584,7 @@ func (o *operation) fireWatchdog() {
 	}
 	timeout := o.watchdogTimeoutLocked()
 	idle := time.Since(o.lastEventAt)
-	if idle < timeout {
+	if o.parkedUntil > time.Now().UnixMilli() || idle < timeout {
 		o.scheduleWatchdogLocked()
 		o.mu.Unlock()
 		return
@@ -583,7 +612,7 @@ func (o *operation) fireWatchdog() {
 		return
 	}
 	currentTimeout := o.watchdogTimeoutLocked()
-	if time.Since(o.lastEventAt) < currentTimeout {
+	if o.parkedUntil > time.Now().UnixMilli() || time.Since(o.lastEventAt) < currentTimeout {
 		o.scheduleWatchdogLocked()
 		o.mu.Unlock()
 		return
@@ -649,6 +678,7 @@ func watchdogSummary(idle time.Duration) string {
 
 func (o *operation) forwardToolResult(msg toolResultMessage) {
 	msg.Type = ""
+	msg.OperationID = o.recordOperationID()
 	body, _ := json.Marshal(msg)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()

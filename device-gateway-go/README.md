@@ -16,7 +16,7 @@ The original Cloudflare Worker Device Gateway remains the reference implementati
 ## Endpoints
 
 - `GET /health` returns `OK`
-- `GET /ws?userId=&deviceId=&connectionId=&channel=&hostname=&platform=` upgrades a device WebSocket
+- `GET /ws?userId=&deviceId=&connectionId=&channel=&hostname=&platform=&architecture=` upgrades a device WebSocket
 - `POST /api/device/status`
 - `POST /api/device/devices`
 - `POST /api/device/message-api`
@@ -26,9 +26,15 @@ The original Cloudflare Worker Device Gateway remains the reference implementati
 - `POST /api/device/rpc`
 - `POST /api/device/agent/run`
 
-All `/api/device/*` endpoints require `Authorization: Bearer <SERVICE_TOKEN>` and a JSON body containing `userId`. Device WebSockets also require `userId`; JWT and API key authentication must match that user. API keys (`tokenType: "apiKey"`) are verified against `LOBE_API_BASE_URL`; a `serverUrl` in the auth message is ignored. Workspace device pools and workspace JWT routing are not supported. Additional `workspaceId` fields do not change device routing.
+All `/api/device/*` endpoints require `Authorization: Bearer <SERVICE_TOKEN>` and a JSON body with `userId`. Device WebSockets require the same user identity via API key or JWT. Service tokens cannot log in. Personal OIDC tokens need a nonempty `sub`, no `purpose`, and `aud` containing `urn:lobehub:chat`. A `managed-device` token must bind `device_id` to the handshake device. Workspace credentials are unsupported.
 
-Tool calls keep one request ID across reconnects, bind to the initially selected device and connection, and allow at most three retransmissions after the first attempt. A call waits for its execution timeout (default 30 seconds, minimum 5 seconds) plus a 45-second recovery window. If no delivery succeeds it returns `503 DEVICE_OFFLINE`; a delivered call without a result returns `504 TIMEOUT`.
+Supply the RS256 public keys in `JWKS_PUBLIC_KEY`. Each JWT must select exactly one key. Keys without `kid` use their RFC 7638 thumbprint. During rotation, include both keys and restart the gateway after changing the environment.
+
+Tool calls, RPC, system info, message API and agent runs accept `clientKinds` (`cli`, `desktop`, including their dev channels). An absent or empty list allows any device client. An online device without a matching client returns `503 NO_CAPABLE_CONNECTION`. RPC returns `client.connectionId` and optional `client.channel`. Send that `connectionId` to address the same client. If only other connections remain, RPC returns `503 CONNECTION_OFFLINE`. The device list includes optional `architecture`. Heartbeats expire after 90 seconds. Agent runs refuse a selected connection after 65 seconds of silence.
+
+Tool calls retain the request ID and selected connection for up to three retries. The execution timeout (default 30 seconds, minimum 5) is extended by `recoveryWindowMs` (0–45000, default 45000, default 0 for `cancelHeteroTask` and `cancelNativeOperation`). Zero fails immediately if undeliverable. Failed delivery returns `503 DEVICE_OFFLINE`. Delivered requests without a reply return `504 TIMEOUT`.
+
+For late results, send `operationId` and `completion: { toolCallId, callbackUrl, ttlMs }`. Only the tool call ID from this object reaches the device. The gateway posts `tool_call_completion` results to the registered HTTP(S) URL with the service token. Use a trusted server endpoint. The device receives `tool_call_completion_ack` with `delivered`, `retry` or `rejected`. Registrations are in memory, limited to 200 per user and 1 minute to 3 hours each.
 
 Device tunnels (the LobeHub alpha experiment) are not implemented. Tool-call recovery can exceed the generic HTTP `WRITE_TIMEOUT`; reverse proxies must allow the execution timeout plus the 45-second recovery window.
 
@@ -47,8 +53,9 @@ History is held only in memory, with fixed limits of 3,000 samples per device, 3
 | Variable | Default | Description |
 | --- | --- | --- |
 | `PORT` | `8787` | HTTP listen port. |
-| `SERVICE_TOKEN` | required | Shared service token for `/api/device/*` and WebSocket service-token auth. The process refuses to start without it. |
+| `SERVICE_TOKEN` | required | Authenticates HTTP service calls and late result callbacks. |
 | `JWKS_PUBLIC_KEY` | empty | JWKS JSON containing an RS256 public key for JWT WebSocket auth. |
+| `API_KEY_SERVER_ORIGINS` | empty | Comma-separated trusted API key verification origins. When set, the client must supply a matching `serverUrl`. When empty, the gateway ignores `serverUrl` and uses `LOBE_API_BASE_URL`. |
 | `LOBE_API_BASE_URL` | `https://app.lobehub.com` | LobeHub server that verifies API key WebSocket auth. Point this at your own LobeHub instance for self-hosted deployments. |
 | `READ_TIMEOUT` | `30s` | Go HTTP server read timeout. |
 | `WRITE_TIMEOUT` | `1m` | Go HTTP server write timeout. |
