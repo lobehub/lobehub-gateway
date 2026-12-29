@@ -9,13 +9,14 @@ import (
 const defaultLobeAPIBaseURL = "https://app.lobehub.com"
 
 type Config struct {
-	JWKSPublicKey   string
-	LobeAPIBaseURL  string
-	Port            string
-	ReadTimeout     time.Duration
-	ServiceToken    string
-	ShutdownTimeout time.Duration
-	WriteTimeout    time.Duration
+	APIKeyServerOrigins string
+	JWKSPublicKey       string
+	LobeAPIBaseURL      string
+	Port                string
+	ReadTimeout         time.Duration
+	ServiceToken        string
+	ShutdownTimeout     time.Duration
+	WriteTimeout        time.Duration
 }
 
 func (c Config) Validate() error {
@@ -27,13 +28,14 @@ func (c Config) Validate() error {
 
 func ConfigFromEnv() Config {
 	return Config{
-		JWKSPublicKey:   os.Getenv("JWKS_PUBLIC_KEY"),
-		LobeAPIBaseURL:  envOrDefault("LOBE_API_BASE_URL", defaultLobeAPIBaseURL),
-		Port:            envOrDefault("PORT", "8787"),
-		ReadTimeout:     durationEnvOrDefault("READ_TIMEOUT", 30*time.Second),
-		ServiceToken:    os.Getenv("SERVICE_TOKEN"),
-		ShutdownTimeout: durationEnvOrDefault("SHUTDOWN_TIMEOUT", 10*time.Second),
-		WriteTimeout:    durationEnvOrDefault("WRITE_TIMEOUT", time.Minute),
+		APIKeyServerOrigins: os.Getenv("API_KEY_SERVER_ORIGINS"),
+		JWKSPublicKey:       os.Getenv("JWKS_PUBLIC_KEY"),
+		LobeAPIBaseURL:      envOrDefault("LOBE_API_BASE_URL", defaultLobeAPIBaseURL),
+		Port:                envOrDefault("PORT", "8787"),
+		ReadTimeout:         durationEnvOrDefault("READ_TIMEOUT", 30*time.Second),
+		ServiceToken:        os.Getenv("SERVICE_TOKEN"),
+		ShutdownTimeout:     durationEnvOrDefault("SHUTDOWN_TIMEOUT", 10*time.Second),
+		WriteTimeout:        durationEnvOrDefault("WRITE_TIMEOUT", time.Minute),
 	}
 }
 

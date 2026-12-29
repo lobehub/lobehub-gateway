@@ -68,6 +68,8 @@ type bufferedEvent struct {
 }
 
 type operationHTTPBody struct {
+	ParkedUntil *int64             `json:"parkedUntil,omitempty"`
+	StepIndex   *int               `json:"stepIndex,omitempty"`
 	CallID      string             `json:"callId,omitempty"`
 	Data        json.RawMessage    `json:"data,omitempty"`
 	ErrorType   string             `json:"errorType,omitempty"`
@@ -95,6 +97,8 @@ type operationRecord struct {
 }
 
 type toolResultMessage struct {
+	OperationID      string          `json:"operationId"`
+	Deferred         bool            `json:"deferred"`
 	Content          *string         `json:"content"`
 	Error            json.RawMessage `json:"error,omitempty"`
 	ExecutionTimeMS  *int64          `json:"executionTimeMs,omitempty"`

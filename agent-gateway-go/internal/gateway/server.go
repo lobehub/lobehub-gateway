@@ -53,6 +53,8 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("/api/admin/", func(w http.ResponseWriter, r *http.Request) {
 		writeText(w, http.StatusNotFound, "404 page not found")
 	})
+	mux.HandleFunc("POST /api/channels/notify", s.withServiceAuth(s.handleNotify))
+	mux.HandleFunc("POST /api/users/notify", s.withServiceAuth(s.handleNotify))
 	mux.HandleFunc("/api/operations/", s.handleOperations)
 	return mux
 }
@@ -152,6 +154,13 @@ func (s *Server) handleOperations(w http.ResponseWriter, r *http.Request) {
 	}
 
 	switch path {
+	case "/api/operations/park":
+		if body.ParkedUntil == nil {
+			writeText(w, 400, "Missing parkedUntil")
+			return
+		}
+		until := s.getOrCreateOperation(body.OperationID).park(*body.ParkedUntil, body.StepIndex)
+		writeJSON(w, 200, map[string]any{"parkedUntil": until, "success": true})
 	case "/api/operations/push-event":
 		s.handlePushEvent(w, r, body)
 	case "/api/operations/push-events":

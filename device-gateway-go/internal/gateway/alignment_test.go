@@ -10,7 +10,7 @@ import (
 )
 
 func TestDeviceRoutingUsesUserID(t *testing.T) {
-	s := NewServer(Config{ServiceToken: "service-token"})
+	s, deviceToken := newTestDeviceServer(t)
 	ts := httptest.NewServer(s.Routes())
 	defer ts.Close()
 	res := postJSON(t, ts.URL+"/api/device/status", "service-token", `{"workspaceId":"w1"}`)
@@ -25,7 +25,7 @@ func TestDeviceRoutingUsesUserID(t *testing.T) {
 	// Extra fields do not redirect a personal device into a separate device pool.
 	ws := dialTestWS(t, ts.URL, "/ws?userId=u1&workspaceId=w1&deviceId=d1")
 	defer ws.close()
-	ws.sendJSON(t, map[string]any{"type": "auth", "token": "service-token"})
+	ws.sendJSON(t, map[string]any{"type": "auth", "token": deviceToken})
 	assertWSJSON(t, ws, map[string]any{"type": "auth_success"})
 	for _, body := range []string{`{"userId":"u1"}`, `{"userId":"u1","workspaceId":"w2"}`} {
 		res = postJSON(t, ts.URL+"/api/device/status", "service-token", body)
@@ -37,12 +37,12 @@ func TestDeviceRoutingUsesUserID(t *testing.T) {
 }
 
 func TestToolCallReconnectKeepsRequestAndConnectionIdentity(t *testing.T) {
-	s := NewServer(Config{ServiceToken: "service-token"})
+	s, deviceToken := newTestDeviceServer(t)
 	ts := httptest.NewServer(s.Routes())
 	defer ts.Close()
 	connect := func(path string) *testWS {
 		ws := dialTestWS(t, ts.URL, path)
-		ws.sendJSON(t, map[string]any{"type": "auth", "token": "service-token"})
+		ws.sendJSON(t, map[string]any{"type": "auth", "token": deviceToken})
 		assertWSJSON(t, ws, map[string]any{"type": "auth_success"})
 		return ws
 	}
@@ -51,7 +51,10 @@ func TestToolCallReconnectKeepsRequestAndConnectionIdentity(t *testing.T) {
 	result := make(chan dispatchStatus, 1)
 	h := s.hub("u1")
 	payload := map[string]any{"type": "tool_call_request", "requestId": "stable-id", "toolCall": map[string]any{"apiName": "echo"}}
-	go func() { _, status := h.dispatchToolCall("d1", "stable-id", 2*time.Second, payload); result <- status }()
+	go func() {
+		_, status := h.dispatchToolCall(deviceHTTPBody{DeviceID: "d1"}, "stable-id", time.Second, time.Second, payload)
+		result <- status
+	}()
 	first := ws.readJSON(t)
 	ws.close()
 	other := connect("/ws?userId=u1&deviceId=d1&connectionId=desktop-1&channel=desktop")
@@ -80,7 +83,7 @@ func mustJSON(t *testing.T, v any) []byte {
 
 func TestToolCallWaitsForInitiallyOfflineDevice(t *testing.T) {
 	h := newHub("u1")
-	_, status := h.dispatchToolCall("d1", "missing", 15*time.Millisecond, map[string]any{"type": "tool_call_request"})
+	_, status := h.dispatchToolCall(deviceHTTPBody{DeviceID: "d1"}, "missing", 5*time.Millisecond, 10*time.Millisecond, map[string]any{"type": "tool_call_request"})
 	if status != dispatchOffline {
 		t.Fatalf("want offline after recovery, got %v", status)
 	}

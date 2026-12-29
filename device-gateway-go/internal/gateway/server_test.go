@@ -74,7 +74,7 @@ func TestHTTPAuthAndOfflineResponses(t *testing.T) {
 	assertStatus(t, res, http.StatusNotFound)
 	assertBody(t, res, "404 page not found")
 
-	res = postJSON(t, httpSrv.URL+"/api/device/tool-call", "service-token", `{"userId":"u1","toolCall":{"identifier":"x"}}`)
+	res = postJSON(t, httpSrv.URL+"/api/device/tool-call", "service-token", `{"userId":"u1","recoveryWindowMs":0,"toolCall":{"identifier":"x"}}`)
 	assertStatus(t, res, http.StatusServiceUnavailable)
 	assertJSON(t, res, map[string]any{"content": "桌面设备不在线", "error": "DEVICE_OFFLINE", "success": false})
 
@@ -117,8 +117,8 @@ func TestDeviceAPIRequiredFields(t *testing.T) {
 	assertBody(t, res, "Missing operationId")
 }
 
-func TestWebSocketServiceTokenHeartbeatAndRPC(t *testing.T) {
-	srv := NewServer(Config{ServiceToken: "service-token"})
+func TestWebSocketJWTHeartbeatAndRPC(t *testing.T) {
+	srv, deviceToken := newTestDeviceServer(t)
 	srv.authTimeout = time.Second
 	srv.heartbeatTimeout = 2 * time.Second
 	httpSrv := httptest.NewServer(srv.Routes())
@@ -127,7 +127,7 @@ func TestWebSocketServiceTokenHeartbeatAndRPC(t *testing.T) {
 	ws := dialTestWS(t, httpSrv.URL, "/ws?userId=u1&deviceId=d1&hostname=host&platform=linux")
 	defer ws.close()
 
-	ws.sendJSON(t, map[string]any{"type": "auth", "token": "service-token"})
+	ws.sendJSON(t, map[string]any{"type": "auth", "token": deviceToken})
 	assertWSJSON(t, ws, map[string]any{"type": "auth_success"})
 
 	ws.sendJSON(t, map[string]any{"type": "heartbeat"})
@@ -176,7 +176,7 @@ func TestWebSocketServiceTokenHeartbeatAndRPC(t *testing.T) {
 }
 
 func TestWebSocketAuthTimeoutAndConnectionIDReplacement(t *testing.T) {
-	srv := NewServer(Config{ServiceToken: "service-token"})
+	srv, deviceToken := newTestDeviceServer(t)
 	srv.authTimeout = 50 * time.Millisecond
 	httpSrv := httptest.NewServer(srv.Routes())
 	defer httpSrv.Close()
@@ -193,7 +193,7 @@ func TestWebSocketAuthTimeoutAndConnectionIDReplacement(t *testing.T) {
 
 	first := dialTestWS(t, httpSrv.URL, "/ws?userId=u1&deviceId=d1&connectionId=conn-1")
 	defer first.close()
-	first.sendJSON(t, map[string]any{"type": "auth", "token": "service-token"})
+	first.sendJSON(t, map[string]any{"type": "auth", "token": deviceToken})
 	assertWSJSON(t, first, map[string]any{"type": "auth_success"})
 
 	second := dialTestWS(t, httpSrv.URL, "/ws?userId=u1&deviceId=d1&connectionId=conn-1")
@@ -291,14 +291,14 @@ func TestWebSocketAPIKeyIsVerifiedByConfiguredServer(t *testing.T) {
 }
 
 func TestMessageAPIAndGenericRPC(t *testing.T) {
-	srv := NewServer(Config{ServiceToken: "service-token"})
+	srv, deviceToken := newTestDeviceServer(t)
 	srv.authTimeout = time.Second
 	httpSrv := httptest.NewServer(srv.Routes())
 	defer httpSrv.Close()
 
 	ws := dialTestWS(t, httpSrv.URL, "/ws?userId=u1&deviceId=d1&connectionId=conn-1")
 	defer ws.close()
-	ws.sendJSON(t, map[string]any{"type": "auth", "token": "service-token"})
+	ws.sendJSON(t, map[string]any{"type": "auth", "token": deviceToken})
 	assertWSJSON(t, ws, map[string]any{"type": "auth_success"})
 
 	messageDone := make(chan map[string]any, 1)
@@ -351,14 +351,14 @@ func TestMessageAPIAndGenericRPC(t *testing.T) {
 }
 
 func TestAgentRunForwardsAllOptionalFields(t *testing.T) {
-	srv := NewServer(Config{ServiceToken: "service-token"})
+	srv, deviceToken := newTestDeviceServer(t)
 	srv.authTimeout = time.Second
 	httpSrv := httptest.NewServer(srv.Routes())
 	defer httpSrv.Close()
 
 	ws := dialTestWS(t, httpSrv.URL, "/ws?userId=u1&deviceId=d1&connectionId=conn-1")
 	defer ws.close()
-	ws.sendJSON(t, map[string]any{"type": "auth", "token": "service-token"})
+	ws.sendJSON(t, map[string]any{"type": "auth", "token": deviceToken})
 	assertWSJSON(t, ws, map[string]any{"type": "auth_success"})
 
 	done := make(chan map[string]any, 1)
@@ -428,14 +428,14 @@ func TestAgentRunForwardsAllOptionalFields(t *testing.T) {
 // distinguish "field absent" from "field empty" must see the same shape the
 // upstream TypeScript spread produces.
 func TestAgentRunPreservesEmptyValues(t *testing.T) {
-	srv := NewServer(Config{ServiceToken: "service-token"})
+	srv, deviceToken := newTestDeviceServer(t)
 	srv.authTimeout = time.Second
 	httpSrv := httptest.NewServer(srv.Routes())
 	defer httpSrv.Close()
 
 	ws := dialTestWS(t, httpSrv.URL, "/ws?userId=u1&deviceId=d1&connectionId=conn-1")
 	defer ws.close()
-	ws.sendJSON(t, map[string]any{"type": "auth", "token": "service-token"})
+	ws.sendJSON(t, map[string]any{"type": "auth", "token": deviceToken})
 	assertWSJSON(t, ws, map[string]any{"type": "auth_success"})
 
 	done := make(chan struct{}, 1)
@@ -463,19 +463,19 @@ func TestAgentRunPreservesEmptyValues(t *testing.T) {
 }
 
 func TestConnectionIDChannelCoexistenceAndPriority(t *testing.T) {
-	srv := NewServer(Config{ServiceToken: "service-token"})
+	srv, deviceToken := newTestDeviceServer(t)
 	srv.authTimeout = time.Second
 	httpSrv := httptest.NewServer(srv.Routes())
 	defer httpSrv.Close()
 
 	desktop := dialTestWS(t, httpSrv.URL, "/ws?userId=u1&deviceId=machine-a&connectionId=desktop-1&channel=desktop")
 	defer desktop.close()
-	desktop.sendJSON(t, map[string]any{"type": "auth", "token": "service-token"})
+	desktop.sendJSON(t, map[string]any{"type": "auth", "token": deviceToken})
 	assertWSJSON(t, desktop, map[string]any{"type": "auth_success"})
 
 	cli := dialTestWS(t, httpSrv.URL, "/ws?userId=u1&deviceId=machine-a&connectionId=cli-1&channel=cli")
 	defer cli.close()
-	cli.sendJSON(t, map[string]any{"type": "auth", "token": "service-token"})
+	cli.sendJSON(t, map[string]any{"type": "auth", "token": deviceToken})
 	assertWSJSON(t, cli, map[string]any{"type": "auth_success"})
 
 	res := postJSON(t, httpSrv.URL+"/api/device/status", "service-token", `{"userId":"u1"}`)
@@ -632,6 +632,20 @@ func base64Std(value []byte) string {
 
 func testJWTSigner(t *testing.T) (string, func(string, time.Time, time.Time) string) {
 	t.Helper()
+	jwks, sign := testClaimSigner(t)
+	return jwks, func(sub string, exp, nbf time.Time) string {
+		return sign("", map[string]any{
+			"aud": "urn:lobehub:chat",
+			"exp": exp.Unix(),
+			"iat": time.Now().Unix(),
+			"nbf": nbf.Unix(),
+			"sub": sub,
+		})
+	}
+}
+
+func testClaimSigner(t *testing.T) (string, func(string, map[string]any) string) {
+	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
@@ -650,18 +664,17 @@ func testJWTSigner(t *testing.T) (string, func(string, time.Time, time.Time) str
 		t.Fatal(err)
 	}
 
-	return string(jwks), func(sub string, exp time.Time, nbf time.Time) string {
+	return string(jwks), func(kid string, claims map[string]any) string {
 		t.Helper()
-		header, err := json.Marshal(map[string]any{"alg": "RS256", "typ": "JWT"})
+		fields := map[string]string{"alg": "RS256", "typ": "JWT"}
+		if kid != "" {
+			fields["kid"] = kid
+		}
+		header, err := json.Marshal(fields)
 		if err != nil {
 			t.Fatal(err)
 		}
-		payload, err := json.Marshal(map[string]any{
-			"exp": exp.Unix(),
-			"iat": time.Now().Unix(),
-			"nbf": nbf.Unix(),
-			"sub": sub,
-		})
+		payload, err := json.Marshal(claims)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -765,4 +778,10 @@ func (w *testWS) readFrame(t *testing.T) (byte, []byte) {
 
 func (w *testWS) close() {
 	_ = w.conn.Close()
+}
+
+func newTestDeviceServer(t *testing.T) (*Server, string) {
+	t.Helper()
+	jwks, sign := testJWTSigner(t)
+	return NewServer(Config{ServiceToken: "service-token", JWKSPublicKey: jwks}), sign("u1", time.Now().Add(time.Hour), time.Now().Add(-time.Minute))
 }

@@ -10,5 +10,6 @@ services:
     environment:
       SERVICE_TOKEN: ${SERVICE_TOKEN:?SERVICE_TOKEN is required}
       JWKS_PUBLIC_KEY: ${JWKS_PUBLIC_KEY:-}
+      API_KEY_SERVER_ORIGINS: ${API_KEY_SERVER_ORIGINS:-}
       LOBE_API_BASE_URL: ${LOBE_API_BASE_URL:-}
     restart: unless-stopped

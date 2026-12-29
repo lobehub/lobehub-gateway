@@ -90,7 +90,7 @@ func (c *connection) readLoop(auth *authResolver, heartbeatTimeout time.Duration
 				c.close(wsClosePolicy, err.Error())
 				return
 			}
-			verifiedUserID, err := auth.resolve(context.Background(), c.hub.userID, msg)
+			verifiedUserID, err := auth.resolve(context.Background(), c.att.DeviceID, msg)
 			if err == nil && verifiedUserID != c.hub.userID {
 				err = errUserIDMismatch
 			}
@@ -113,6 +113,8 @@ func (c *connection) readLoop(auth *authResolver, heartbeatTimeout time.Duration
 		}
 
 		switch envelope.Type {
+		case "tool_call_completion":
+			c.handleCompletion(payload, auth.cfg.ServiceToken)
 		case "device_metrics":
 			c.handleDeviceMetrics(payload)
 		case "heartbeat":
@@ -122,7 +124,7 @@ func (c *connection) readLoop(auth *authResolver, heartbeatTimeout time.Duration
 		case "tool_call_response", "message_api_response", "system_info_response", "rpc_response", "agent_run_ack":
 			var msg rpcEnvelope
 			if err := json.Unmarshal(payload, &msg); err == nil {
-				c.hub.resolvePending(msg)
+				c.hub.resolvePending(c, msg)
 			}
 		}
 	}

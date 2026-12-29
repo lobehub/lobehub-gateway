@@ -557,12 +557,12 @@ func TestV2ToolResultForwarding(t *testing.T) {
 	ws.writeJSON(t, map[string]any{
 		"content": "done", "executionTimeMs": 25, "operationId": "mux-result",
 		"state": map[string]any{"cursor": 2}, "success": true, "toolCallId": "call-1",
-		"type": "tool_result", "workRegistration": map[string]any{"kind": "job"},
+		"type": "tool_result", "deferred": true, "workRegistration": map[string]any{"kind": "job"},
 	})
 
 	select {
 	case body := <-forwarded:
-		if body["content"] != "done" || body["executionTimeMs"] != float64(25) || body["toolCallId"] != "call-1" {
+		if body["operationId"] != "mux-result" || body["deferred"] != true || body["content"] != "done" || body["executionTimeMs"] != float64(25) || body["toolCallId"] != "call-1" {
 			t.Fatalf("unexpected tool result body: %+v", body)
 		}
 		if _, ok := body["type"]; ok {
